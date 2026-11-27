@@ -37,22 +37,21 @@ echo =========================================================================
 echo    CHON PHUONG THUC PUSH LEN GITHUB:
 echo =========================================================================
 echo.
-echo   [1] GHI DE TOAN BO (Force Push - Khuyen dung)
-echo       Khac phuc triet de loi '[rejected] (fetch first)' do GitHub co san file cu.
-echo       Dua toan bo he thong OISM nay len lam ban chuan tren GitHub.
+echo   [1] Push thong thuong (Normal Push - Khuyen dung)
 echo.
 echo   [2] KEO CODE CU VE VA GOP (Pull Rebase roi Push)
 echo       Dung neu muon giu lai cac file cu tren GitHub va gop voi he thong moi.
 echo.
-echo   [3] Push thong thuong (Normal Push)
+echo   [3] GHI DE TOAN BO (Force Push - Can than!)
+echo       Chi dung khi can ghi de toan bo lich su tren GitHub.
 echo.
 echo =========================================================================
 set /p opt="Nhap lua chon [1, 2 hoac 3, mac dinh 1]: "
 
 if "%opt%"=="" set opt=1
-if "%opt%"=="1" goto do_force
+if "%opt%"=="1" goto do_normal
 if "%opt%"=="2" goto do_rebase
-if "%opt%"=="3" goto do_normal
+if "%opt%"=="3" goto do_force
 
 :do_force
 echo.
