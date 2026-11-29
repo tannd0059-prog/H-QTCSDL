@@ -92,6 +92,27 @@ SET GeoLocation = geography::Point(Latitude, Longitude, 4326)
 WHERE Latitude IS NOT NULL AND Longitude IS NOT NULL;
 GO
 
+-- Tạo SPATIAL INDEX để tăng tốc truy vấn STDistance() khi dữ liệu lớn:
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'SI_Branches_GeoLocation' AND object_id = OBJECT_ID(N'dbo.Branches'))
+BEGIN
+    CREATE SPATIAL INDEX SI_Branches_GeoLocation
+        ON dbo.Branches (GeoLocation)
+        USING GEOGRAPHY_AUTO_GRID
+        WITH (CELLS_PER_OBJECT = 16, PAD_INDEX = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF);
+    PRINT N'Đã tạo SPATIAL INDEX SI_Branches_GeoLocation trên dbo.Branches.';
+END;
+GO
+
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'SI_GeoPins_GeoLocation' AND object_id = OBJECT_ID(N'dbo.GeoPins'))
+BEGIN
+    CREATE SPATIAL INDEX SI_GeoPins_GeoLocation
+        ON dbo.GeoPins (GeoLocation)
+        USING GEOGRAPHY_AUTO_GRID
+        WITH (CELLS_PER_OBJECT = 16, PAD_INDEX = OFF, SORT_IN_TEMPDB = OFF, DROP_EXISTING = OFF, ONLINE = OFF);
+    PRINT N'Đã tạo SPATIAL INDEX SI_GeoPins_GeoLocation trên dbo.GeoPins.';
+END;
+GO
+
 -- 5. TRUY VẤN SPATIAL: Tính khoảng cách liên tỉnh toàn quốc (STDistance):
 DECLARE @Hub_HaNoi   geography = geography::Point(21.0285, 105.8542, 4326);
 DECLARE @Hub_DaNang  geography = geography::Point(16.0544, 108.2022, 4326);

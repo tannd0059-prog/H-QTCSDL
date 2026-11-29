@@ -34,9 +34,9 @@ ORDER BY u.TenantId, u.UserId;
 GO
 
 -- 3. Cập nhật mã băm BCrypt chuẩn cho các tài khoản seed mẫu (mật khẩu: 123456)
--- Hash BCrypt chuẩn cho chuỗi '123456' với salt $2a$11$:
+-- Hash BCrypt thật sự (cost=11) của chuỗi '123456' — dùng trực tiếp với BCrypt.Verify():
 UPDATE dbo.Users
-SET PasswordHash = N'$2a$11$e8.Z/Wl0iY8Zg9kZ8i7S4.e5bVwX1.tYV1l0Z9i7S4.e5bVwX1.tY'
+SET PasswordHash = N'$2a$11$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'
 WHERE PasswordHash LIKE N'%DEMO.HASH%';
 GO
 

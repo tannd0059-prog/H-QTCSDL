@@ -359,7 +359,8 @@ INSTEAD OF UPDATE, DELETE
 AS
 BEGIN
     SET NOCOUNT ON;
-    IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted) RETURN;
+    -- Trigger INSTEAD OF luôn được gọi khi có UPDATE/DELETE; không có trường hợp nào cả inserted và deleted đều rỗng,
+    -- nên bỏ điều kiện thừa, chuyển thẳng tới ROLLBACK + THROW.
     IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
     THROW 50050, N'InventoryLedger là sổ cái append-only: không được UPDATE/DELETE. Hãy ghi bút toán điều chỉnh (compensating entry).', 1;
 END;
@@ -935,10 +936,10 @@ FROM (VALUES (N'Nến thơm lavender', N'FLASH-001', N'Hộp 200g', N'8935000000
 JOIN dbo.Products AS p ON p.Name = v.Prod;
 
 INSERT dbo.ListedPrices (SKUId, RetailPrice, WholesalePrice)
-SELECT SKUId, CASE SkuCode WHEN N'FLASH-001' THEN 129000 ELSE 45000 END, CASE SkuCode WHEN N'FLASH-001' THEN 99000 ELSE 35000 END FROM dbo.SKUs;
+SELECT SKUId, CASE SkuCode WHEN N'FLASH-001' THEN 129000 ELSE 45000 END, CASE SkuCode WHEN N'FLASH-001' THEN 99000 ELSE 35000 END FROM dbo.SKUs WHERE TenantId = @T2;
 DELETE @R;
 INSERT @R (SKUId, Quantity, ImportPrice)
-SELECT SKUId, CASE SkuCode WHEN N'FLASH-001' THEN 5 ELSE 60 END, CASE SkuCode WHEN N'FLASH-001' THEN 70000 ELSE 22000 END FROM dbo.SKUs;
+SELECT SKUId, CASE SkuCode WHEN N'FLASH-001' THEN 5 ELSE 60 END, CASE SkuCode WHEN N'FLASH-001' THEN 70000 ELSE 22000 END FROM dbo.SKUs WHERE TenantId = @T2;
 DECLARE @Br2 int = (SELECT TOP 1 BranchId FROM dbo.Branches);
 EXEC dbo.usp_ConfirmPurchaseReceipt @BranchId = @Br2, @SupplierName = N'Xưởng nến Đà Lạt', @Items = @R, @ReceiptId = @RId OUTPUT;
 

@@ -77,7 +77,7 @@ Nếu máy tính không có Docker hoặc SQL Server:
 | STT | Tính Năng SQL Server 2022 | Đối Tượng Triển Khai | Mục Đích Nghiệp Vụ Trong OISM |
 | :---: | :--- | :--- | :--- |
 | **1** | **RCSI (Read Committed Snapshot Isolation)** | `ALTER DATABASE OISM SET READ_COMMITTED_SNAPSHOT ON` | Thu ngân đọc tồn kho không bao giờ chặn (block) thủ kho đang nhập hàng. Chống deadlock cao điểm. |
-| **2** | **Row-Level Security (RLS)** | `sec.fn_TenantSecurityPredicate`, `sec.TenantIsolationPolicy` | Cô lập dữ liệu giữa các cửa hàng (Multi-Tenancy) ở tầng Database, ngăn chặn rò rỉ dữ liệu triệt để. |
+| **2** | **Row-Level Security (RLS)** | `sec.fn_TenantPredicate`, `sec.TenantIsolationPolicy` | Cô lập dữ liệu giữa các cửa hàng (Multi-Tenancy) ở tầng Database, ngăn chặn rò rỉ dữ liệu triệt để. |
 | **3** | **Temporal Tables (System-Versioned)** | `dbo.ListedPrices`, `dbo.ListedPricesHistory` | Tự động lưu vết lịch sử biến động giá niêm yết theo thời gian chuẩn ISO mà không cần viết trigger. |
 | **4** | **Spatial GIS (Hệ Tọa Độ WGS84 - SRID 4326)** | `dbo.Branches.Location` (`geography`), `Location.STDistance()` | Tính khoảng cách thực tế giữa khách hàng và các chi nhánh để đề xuất chi nhánh giao hàng gần nhất. |
 | **5** | **Nonclustered Columnstore Index (NCCI)** | `NCCI_OrderItems_Analytics` trên `dbo.OrderItems` | Nén cột dữ liệu phân tích, tăng tốc truy vấn báo cáo doanh thu/lợi nhuận đa kênh nhanh gấp 10-100 lần. |
@@ -88,7 +88,9 @@ Nếu máy tính không có Docker hoặc SQL Server:
 ---
 
 ## 🔄 QUY TRÌNH CI/CD (GITHUB ACTIONS)
-Hệ thống được tích hợp quy trình kiểm thử và đóng gói tự động tại `.github/workflows/ci-cd.yml` kích hoạt mỗi khi có `push` hoặc `pull_request` vào nhánh `main`:
+> **Lưu ý:** File `.github/workflows/ci-cd.yml` đang được phát triển. Hiện tại repo đã có `docker-compose.yml` và `Dockerfile.frontend` để kiểm tra tích hợp thủ công.
+
+Khi hoàn thiện, hệ thống sẽ tích hợp quy trình kiểm thử và đóng gói tự động kích hoạt mỗi khi có `push` hoặc `pull_request` vào nhánh `main`:
 1. **Job 1 (SQL Server Validation):** Khởi tạo container SQL Server 2022 thực thụ trong GitHub runner, nạp toàn bộ script DDL, Stored Procedures, Triggers và chạy test suite tự động.
 2. **Job 2 (Backend API Build):** Biên dịch mã nguồn C# ASP.NET Core 8.0, kiểm tra lỗi cú pháp và restore NuGet dependencies.
 3. **Job 3 (Docker Integration Test):** Tự động build image Docker cho cả Frontend và Backend, chạy `docker compose up`, kiểm tra healthcheck HTTP endpoint rồi dọn dẹp môi trường.

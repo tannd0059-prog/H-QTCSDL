@@ -16,7 +16,7 @@
 | **Yêu cầu chức năng (FR)** | **95%** (24/26 chức năng) | Hoàn thành xuất sắc 8/9 nhóm chức năng nghiệp vụ cốt lõi (Auth, Catalog, Sổ cái, Giá vốn WAC, Order Hub, Anti-Oversell, POS Thu ngân, Báo cáo). Chỉ thiếu một phần nhỏ ở chuyển kho 2 bước, Hangfire và SignalR. |
 | **Yêu cầu phi chức năng (NFR)** | **80%** | Khóa tương tranh chống bán âm (Pessimistic Locking), giao dịch ACID nguyên tử, Row-Level Security phân tách Tenant, Temporal Table và Sổ cái Append-only hoạt động chuẩn xác 100%. |
 | **Kiến trúc & Công nghệ (Tech Stack)** | **Khác biệt ~40%** | Chuyển đổi chiến lược sang Microsoft SQL Server 2022 Enterprise + Dapper + .NET 8 Minimal API (thay vì PostgreSQL + EF Core + Clean Architecture 4 layer) và Single-Page Web App (thay vì ReactJS). |
-| **Sản phẩm bàn giao (Deliverables)** | **50%** | Đã có CSDL SQL Server hoàn chỉnh kèm Seed Data, Backend Web API và Web App chạy trực tiếp. Chưa có Dockerfile, docker-compose, CI/CD GitHub Actions, Unit Test xUnit và tài liệu Word URS/RTM. |
+| **Sản phẩm bàn giao (Deliverables)** | **75%** | Đã có CSDL SQL Server hoàn chỉnh kèm Seed Data, Backend Web API, Web App, Dockerfile.frontend, docker-compose.yml và khởi động scripts. Chưa có CI/CD GitHub Actions, Unit Test xUnit và tài liệu Word URS/RTM. |
 
 ---
 
@@ -132,7 +132,7 @@ Bản đề cương ban đầu được soạn thảo theo khung chương trình
 | 1 | **Backend Web API (.NET 8)** | **ĐÃ CÓ** | Mã nguồn hoàn chỉnh tại thư mục `backend/`, đã build sẵn file nhị phân `backend.exe`. |
 | 2 | **Giao diện Web Admin & POS** | **ĐÃ CÓ** | Tập tin `index.html` hoàn chỉnh, tích hợp đầy đủ tính năng và cơ chế Dual-mode. |
 | 3 | **Kịch bản CSDL & Dữ liệu mẫu** | **ĐÃ CÓ** | Các file `SQLQuery1.sql`, `OISM_Spatial_GPS_Demo.sql`, `OISM_User_Accounts.sql`. |
-| 4 | **Gói cài đặt Docker & Docker Compose** | **CHƯA CÓ** | Cần tạo `Dockerfile` cho Backend, Nginx `Dockerfile` cho Frontend và `docker-compose.yml` khởi chạy cùng SQL Server. |
+| 4 | **Gói cài đặt Docker & Docker Compose** | **ĐÃ CÓ** | File `Dockerfile.frontend` cho Frontend Nginx và `docker-compose.yml` khởi chạy đầy đủ SQL Server 2022 + Backend .NET + Frontend Nginx. |
 | 5 | **Quy trình CI/CD GitHub Actions** | **CHƯA CÓ** | Cần tạo thư mục `.github/workflows/ci.yml` để tự động kiểm tra cú pháp và build code khi push lên GitHub. |
 | 6 | **Dự án Kiểm thử tự động (Unit Test)** | **CHƯA CÓ** | Cần tạo thêm 1 project `backend.Tests` (dùng xUnit) để viết test cases kiểm tra các hàm nghiệp vụ C# (đạt chỉ tiêu 80% coverage). |
 | 7 | **Bộ tài liệu kỹ thuật (Design Docs)** | **CHƯA CÓ** | Cần bổ sung các file tài liệu Word/PDF: Đặc tả yêu cầu (URS & RTM), Thiết kế kiến trúc CSDL, Biểu đồ UML (Class, Use Case, Sequence Diagram), Kế hoạch triển khai. |
