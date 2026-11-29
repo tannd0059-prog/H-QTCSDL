@@ -26,7 +26,8 @@ IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'GeoPins')
 BEGIN
     CREATE TABLE dbo.GeoPins (
         PinId       int IDENTITY(1,1) PRIMARY KEY,
-        TenantId    int NOT NULL,
+        TenantId    int NOT NULL DEFAULT (CONVERT(int, SESSION_CONTEXT(N'TenantId')))
+                    CONSTRAINT FK_GeoPins_Tenants REFERENCES dbo.Tenants(TenantId),
         Title       nvarchar(150) NOT NULL,
         Address     nvarchar(255) NULL,
         Category    nvarchar(50) DEFAULT N'Điểm ghim bản đồ',
@@ -40,9 +41,27 @@ BEGIN
 END;
 GO
 
+-- Áp dụng Row-Level Security (RLS) cho bảng dbo.GeoPins để cô lập theo Tenant:
+IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = 'TenantIsolationPolicy')
+AND NOT EXISTS (
+    SELECT 1 FROM sys.security_predicates sp
+    JOIN sys.objects o ON sp.target_object_id = o.object_id
+    WHERE o.name = 'GeoPins'
+)
+BEGIN
+    ALTER SECURITY POLICY sec.TenantIsolationPolicy
+        ADD FILTER PREDICATE sec.fn_TenantPredicate(TenantId) ON dbo.GeoPins,
+        ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.GeoPins AFTER INSERT,
+        ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.GeoPins AFTER UPDATE,
+        ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.GeoPins BEFORE UPDATE,
+        ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.GeoPins BEFORE DELETE;
+    PRINT N'Đã áp dụng RLS (Row-Level Security) cho bảng dbo.GeoPins.';
+END;
+GO
+
 -- 3. STORED PROCEDURE: LƯU HOẶC CẬP NHẬT ĐIỂM GHIM VÀO CƠ SỞ DỮ LIỆU
 CREATE OR ALTER PROCEDURE dbo.usp_SaveGeoPin
-    @TenantId  int,
+    @TenantId  int = NULL,
     @Title     nvarchar(150),
     @Address   nvarchar(255) = NULL,
     @Category  nvarchar(50)  = N'Điểm ghim bản đồ',
@@ -53,12 +72,13 @@ CREATE OR ALTER PROCEDURE dbo.usp_SaveGeoPin
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @EffectiveTenantId int = COALESCE(@TenantId, CONVERT(int, SESSION_CONTEXT(N'TenantId')));
     
     -- Tự động chuyển đổi Lat, Lng thành đối tượng không gian geography chuẩn WGS84
     DECLARE @Geo geography = geography::Point(@Latitude, @Longitude, 4326);
 
     INSERT INTO dbo.GeoPins (TenantId, Title, Address, Category, Latitude, Longitude, GeoLocation, Notes)
-    VALUES (@TenantId, @Title, @Address, @Category, @Latitude, @Longitude, @Geo, @Notes);
+    VALUES (@EffectiveTenantId, @Title, @Address, @Category, @Latitude, @Longitude, @Geo, @Notes);
 
     SET @NewPinId = SCOPE_IDENTITY();
 END;

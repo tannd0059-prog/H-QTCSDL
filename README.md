@@ -79,7 +79,7 @@ Nếu máy tính không có Docker hoặc SQL Server:
 | **1** | **RCSI (Read Committed Snapshot Isolation)** | `ALTER DATABASE OISM SET READ_COMMITTED_SNAPSHOT ON` | Thu ngân đọc tồn kho không bao giờ chặn (block) thủ kho đang nhập hàng. Chống deadlock cao điểm. |
 | **2** | **Row-Level Security (RLS)** | `sec.fn_TenantPredicate`, `sec.TenantIsolationPolicy` | Cô lập dữ liệu giữa các cửa hàng (Multi-Tenancy) ở tầng Database, ngăn chặn rò rỉ dữ liệu triệt để. |
 | **3** | **Temporal Tables (System-Versioned)** | `dbo.ListedPrices`, `dbo.ListedPricesHistory` | Tự động lưu vết lịch sử biến động giá niêm yết theo thời gian chuẩn ISO mà không cần viết trigger. |
-| **4** | **Spatial GIS (Hệ Tọa Độ WGS84 - SRID 4326)** | `dbo.Branches.Location` (`geography`), `Location.STDistance()` | Tính khoảng cách thực tế giữa khách hàng và các chi nhánh để đề xuất chi nhánh giao hàng gần nhất. |
+| **4** | **Spatial GIS (Hệ Tọa Độ WGS84 - SRID 4326)** | `dbo.Branches.GeoLocation`, `dbo.GeoPins.GeoLocation` (`geography`), `STDistance()` | Tính khoảng cách thực tế giữa khách hàng và các chi nhánh để đề xuất chi nhánh giao hàng gần nhất. |
 | **5** | **Nonclustered Columnstore Index (NCCI)** | `NCCI_OrderItems_Analytics` trên `dbo.OrderItems` | Nén cột dữ liệu phân tích, tăng tốc truy vấn báo cáo doanh thu/lợi nhuận đa kênh nhanh gấp 10-100 lần. |
 | **6** | **Table Partitioning (Phân Vùng Bảng)** | `pf_Ledger_Monthly`, `ps_Ledger_Monthly` trên `dbo.InventoryLedger` | Phân vùng sổ cái bất biến theo từng tháng, tối ưu hóa truy vấn kiểm kê và bảo trì dữ liệu lớn. |
 | **7** | **Append-Only Ledger Protection Trigger** | `trg_InventoryLedger_AppendOnly` trên `dbo.InventoryLedger` | Chặn tuyệt đối mọi lệnh `UPDATE` và `DELETE` trên sổ cái kho; chỉ cho phép ghi mới (`INSERT`). |
@@ -101,10 +101,10 @@ Khi hoàn thiện, hệ thống sẽ tích hợp quy trình kiểm thử và đ�
 
 | Cửa Hàng / Tenant | Email Đăng Nhập | Mật Khẩu | Vai Trò (Role) | Quyền Hạn |
 | :--- | :--- | :---: | :---: | :--- |
-| **Cửa hàng Thời trang Minh Anh** (Tenant 1) | `owner@minhanh.vn` | `123456` | **Owner** | Toàn quyền quản trị cửa hàng |
-| **Cửa hàng Thời trang Minh Anh** (Tenant 1) | `thungan@minhanh.vn` | `123456` | **Cashier** | Quầy POS thu ngân & đơn hàng |
-| **Cửa hàng Nông sản Hữu cơ Xanh** (Tenant 2) | `owner@nongsanxanh.vn` | `123456` | **Owner** | Quản trị cửa hàng nông sản |
-| **Cửa hàng Nông sản Hữu cơ Xanh** (Tenant 2) | `thukho@nongsanxanh.vn` | `123456` | **Warehouse** | Quản lý kho & nhập xuất hàng |
+| **Cửa hàng Minh Anh** (Tenant 1) | `owner@minhanh.vn` | `123456` | **Owner** | Toàn quyền quản trị cửa hàng |
+| **Cửa hàng Minh Anh** (Tenant 1) | `kho@minhanh.vn` | `123456` | **Staff** | Quản lý kho & nhập xuất hàng |
+| **Cửa hàng Minh Anh** (Tenant 1) | `thungan@minhanh.vn` | `123456` | **Cashier** | Quầy POS thu ngân & đơn hàng |
+| **Shop Hoa Sen** (Tenant 2) | `owner@hoasen.vn` | `123456` | **Owner** | Quản trị Shop Hoa Sen |
 
 ---
 

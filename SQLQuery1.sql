@@ -216,6 +216,23 @@ CREATE TABLE dbo.WebhookEvents (
     ErrorMessage    nvarchar(500) NULL,
     ReceivedAt      datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME()
 );
+
+-- Bảng Chuyển kho 2 bước (FR-INV-03: InTransit -> Completed)
+CREATE TABLE dbo.StockTransfers (
+    TransferId   bigint IDENTITY(1,1) CONSTRAINT PK_StockTransfers PRIMARY KEY,
+    TenantId     int NOT NULL DEFAULT (CONVERT(int, SESSION_CONTEXT(N'TenantId'))),
+    TransferNo   nvarchar(40) NOT NULL,
+    FromBranchId int NOT NULL CONSTRAINT FK_ST_FromBranch REFERENCES dbo.Branches(BranchId),
+    ToBranchId   int NOT NULL CONSTRAINT FK_ST_ToBranch REFERENCES dbo.Branches(BranchId),
+    SKUId        int NOT NULL CONSTRAINT FK_ST_SKU REFERENCES dbo.SKUs(SKUId),
+    Quantity     int NOT NULL CONSTRAINT CK_ST_Qty CHECK (Quantity > 0),
+    [Status]     nvarchar(15) NOT NULL DEFAULT N'InTransit' CONSTRAINT CK_ST_Status CHECK ([Status] IN (N'InTransit', N'Completed', N'Cancelled')),
+    Note         nvarchar(255) NULL,
+    DispatchedAt datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(),
+    CompletedAt  datetime2(3) NULL,
+    CONSTRAINT CK_ST_DiffBranch CHECK (FromBranchId <> ToBranchId),
+    CONSTRAINT UQ_StockTransfers_No UNIQUE (TenantId, TransferNo)
+);
 GO
 
 /* ============================ 3. CHỈ MỤC ==================================== */
@@ -335,7 +352,13 @@ CREATE SECURITY POLICY sec.TenantIsolationPolicy
     ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.WebhookEvents AFTER INSERT,
     ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.WebhookEvents AFTER UPDATE,
     ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.WebhookEvents BEFORE UPDATE,
-    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.WebhookEvents BEFORE DELETE
+    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.WebhookEvents BEFORE DELETE,
+
+    ADD FILTER PREDICATE sec.fn_TenantPredicate(TenantId) ON dbo.StockTransfers,
+    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.StockTransfers AFTER INSERT,
+    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.StockTransfers AFTER UPDATE,
+    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.StockTransfers BEFORE UPDATE,
+    ADD BLOCK PREDICATE  sec.fn_TenantPredicate(TenantId) ON dbo.StockTransfers BEFORE DELETE
 WITH (STATE = ON, SCHEMABINDING = ON);
 GO
 
@@ -480,9 +503,10 @@ BEGIN
     INSERT dbo.OrderItems (OrderId, SKUId, Quantity, UnitPrice, LineTotal)
     SELECT @OrderId, c.SKUId, c.Quantity, p.RetailPrice, c.Quantity * p.RetailPrice
     FROM @Cart AS c
+    JOIN dbo.SKUs AS k ON k.SKUId = c.SKUId AND k.IsActive = 1
     JOIN dbo.ListedPrices AS p ON p.SKUId = c.SKUId;
     IF @@ROWCOUNT <> (SELECT COUNT(*) FROM @Cart)
-        THROW 50011, N'Có SKU chưa có giá niêm yết.', 1;
+        THROW 50011, N'Có SKU không hoạt động hoặc chưa có giá niêm yết.', 1;
 
     UPDATE s
     SET Reserved = s.Reserved + c.Quantity, UpdatedAt = SYSUTCDATETIME()
@@ -733,6 +757,21 @@ BEGIN
     DECLARE @EventId bigint, @OrderId bigint;
     DECLARE @Ext nvarchar(64) = JSON_VALUE(@Payload, N'$.order_sn');
 
+    -- Idempotency check: trả về event đã tồn tại nếu trùng ExternalOrderId
+    IF @Ext IS NOT NULL
+    BEGIN
+        SELECT @EventId = EventId
+        FROM dbo.WebhookEvents
+        WHERE Channel = @Channel AND ExternalOrderId = @Ext;
+
+        IF @EventId IS NOT NULL
+        BEGIN
+            SELECT EventId, Channel, ExternalOrderId, [Status], OrderId, ErrorMessage
+            FROM dbo.WebhookEvents WHERE EventId = @EventId;
+            RETURN;
+        END;
+    END;
+
     INSERT dbo.WebhookEvents (Channel, Payload, ExternalOrderId) VALUES (@Channel, @Payload, @Ext);
     SET @EventId = SCOPE_IDENTITY();
 
@@ -742,10 +781,10 @@ BEGIN
         SELECT k.SKUId, j.qty
         FROM OPENJSON(@Payload, N'$.items')
              WITH (sku nvarchar(50) N'$.sku', qty int N'$.qty') AS j
-        JOIN dbo.SKUs AS k ON k.SkuCode = j.sku;
+        JOIN dbo.SKUs AS k ON k.SkuCode = j.sku AND k.IsActive = 1;
 
         IF (SELECT COUNT(*) FROM OPENJSON(@Payload, N'$.items')) <> (SELECT COUNT(*) FROM @Items)
-            THROW 50041, N'Payload chứa SKU không tồn tại.', 1;
+            THROW 50041, N'Payload chứa SKU không tồn tại hoặc đã ngừng kinh doanh.', 1;
 
         EXEC dbo.usp_ReserveOrder @BranchId = @BranchId, @Channel = @Channel, @Items = @Items,
                                   @ExternalOrderId = @Ext, @OrderId = @OrderId OUTPUT;
@@ -771,9 +810,9 @@ BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
     DECLARE @Expired TABLE (OrderId bigint NOT NULL PRIMARY KEY, BranchId int NOT NULL, OldStatus nvarchar(15) NOT NULL);
-    DECLARE @attempt int = 0, @done bit = 0;
+    DECLARE @attempt int = 0, @totalCancelled int = 0, @batchCount int = 1;
 
-    WHILE @done = 0
+    WHILE @batchCount > 0
     BEGIN
         BEGIN TRY
             DELETE FROM @Expired;
@@ -784,17 +823,23 @@ BEGIN
                 FROM dbo.Orders AS o WITH (UPDLOCK, READPAST, ROWLOCK)
                 WHERE o.[Status] IN (N'Draft', N'Reserved') AND o.ExpiresAt < SYSUTCDATETIME();
 
-                UPDATE s
-                SET Reserved = s.Reserved - x.Qty, UpdatedAt = SYSUTCDATETIME()
-                FROM dbo.StockLevels AS s
-                JOIN (SELECT e.BranchId, oi.SKUId, SUM(oi.Quantity) AS Qty
-                      FROM @Expired AS e
-                      JOIN dbo.OrderItems AS oi ON oi.OrderId = e.OrderId
-                      WHERE e.OldStatus = N'Reserved'
-                      GROUP BY e.BranchId, oi.SKUId) AS x
-                  ON x.BranchId = s.BranchId AND x.SKUId = s.SKUId;
+                SET @batchCount = @@ROWCOUNT;
+
+                IF @batchCount > 0
+                BEGIN
+                    UPDATE s
+                    SET Reserved = s.Reserved - x.Qty, UpdatedAt = SYSUTCDATETIME()
+                    FROM dbo.StockLevels AS s
+                    JOIN (SELECT e.BranchId, oi.SKUId, SUM(oi.Quantity) AS Qty
+                          FROM @Expired AS e
+                          JOIN dbo.OrderItems AS oi ON oi.OrderId = e.OrderId
+                          WHERE e.OldStatus = N'Reserved'
+                          GROUP BY e.BranchId, oi.SKUId) AS x
+                      ON x.BranchId = s.BranchId AND x.SKUId = s.SKUId;
+                END;
             COMMIT TRAN;
-            SET @done = 1;
+            SET @totalCancelled += @batchCount;
+            SET @attempt = 0;
         END TRY
         BEGIN CATCH
             IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
@@ -807,7 +852,91 @@ BEGIN
         END CATCH;
     END;
 
-    SELECT COUNT(*) AS CancelledOrders FROM @Expired;
+    SELECT @totalCancelled AS CancelledOrders;
+END;
+GO
+
+-- 6.9 Chuyển kho 2 bước (FR-INV-03: Dispatch -> Receive)
+CREATE PROCEDURE dbo.usp_DispatchStockTransfer
+    @FromBranchId int,
+    @ToBranchId   int,
+    @SKUId        int,
+    @Quantity     int,
+    @Note         nvarchar(255) = NULL,
+    @TransferId   bigint = NULL OUTPUT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+    IF @FromBranchId = @ToBranchId THROW 50090, N'Kho xuất và kho nhận phải khác nhau.', 1;
+    IF @Quantity <= 0 THROW 50091, N'Số lượng chuyển kho phải lớn hơn 0.', 1;
+
+    BEGIN TRAN;
+        DECLARE @Available int, @OnHand int;
+        SELECT @Available = Available, @OnHand = OnHand
+        FROM dbo.StockLevels WITH (UPDLOCK, ROWLOCK)
+        WHERE BranchId = @FromBranchId AND SKUId = @SKUId;
+
+        IF @Available IS NULL OR @Available < @Quantity
+            THROW 50092, N'Kho xuất không đủ tồn khả dụng để điều chuyển.', 1;
+
+        UPDATE dbo.StockLevels
+        SET OnHand = OnHand - @Quantity, UpdatedAt = SYSUTCDATETIME()
+        WHERE BranchId = @FromBranchId AND SKUId = @SKUId;
+
+        DECLARE @seq bigint = NEXT VALUE FOR dbo.seq_OrderNo;
+        DECLARE @TransferNo nvarchar(40) = CONCAT(N'TRF-', CONVERT(char(6), SYSUTCDATETIME(), 12), N'-', RIGHT(CONCAT(N'000000', @seq), 6));
+
+        INSERT dbo.StockTransfers (TransferNo, FromBranchId, ToBranchId, SKUId, Quantity, [Status], Note)
+        VALUES (@TransferNo, @FromBranchId, @ToBranchId, @SKUId, @Quantity, N'InTransit', @Note);
+        SET @TransferId = SCOPE_IDENTITY();
+
+        INSERT dbo.InventoryLedger (BranchId, SKUId, [Type], TxnType, Quantity, BalanceAfter, ReferenceType, ReferenceId)
+        VALUES (@FromBranchId, @SKUId, 'OUT', N'Transfer', @Quantity, @OnHand - @Quantity, N'StockTransfer', @TransferId);
+    COMMIT TRAN;
+
+    SELECT TransferId, TransferNo, FromBranchId, ToBranchId, SKUId, Quantity, [Status], DispatchedAt
+    FROM dbo.StockTransfers WHERE TransferId = @TransferId;
+END;
+GO
+
+CREATE PROCEDURE dbo.usp_ConfirmStockTransfer
+    @TransferId bigint
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRAN;
+        DECLARE @ToBranchId int, @SKUId int, @Quantity int, @Status nvarchar(15);
+        SELECT @ToBranchId = ToBranchId, @SKUId = SKUId, @Quantity = Quantity, @Status = [Status]
+        FROM dbo.StockTransfers WITH (UPDLOCK, ROWLOCK)
+        WHERE TransferId = @TransferId;
+
+        IF @Status IS NULL THROW 50093, N'Không tìm thấy phiếu chuyển kho.', 1;
+        IF @Status <> N'InTransit' THROW 50094, N'Chỉ xác nhận được phiếu ở trạng thái InTransit.', 1;
+
+        INSERT dbo.StockLevels (BranchId, SKUId)
+        SELECT @ToBranchId, @SKUId
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.StockLevels WITH (UPDLOCK, HOLDLOCK)
+                          WHERE BranchId = @ToBranchId AND SKUId = @SKUId);
+
+        UPDATE dbo.StockLevels WITH (UPDLOCK, ROWLOCK)
+        SET OnHand = OnHand + @Quantity, UpdatedAt = SYSUTCDATETIME()
+        WHERE BranchId = @ToBranchId AND SKUId = @SKUId;
+
+        DECLARE @NewOnHand int = (SELECT OnHand FROM dbo.StockLevels WHERE BranchId = @ToBranchId AND SKUId = @SKUId);
+
+        INSERT dbo.InventoryLedger (BranchId, SKUId, [Type], TxnType, Quantity, BalanceAfter, ReferenceType, ReferenceId)
+        VALUES (@ToBranchId, @SKUId, 'IN', N'Transfer', @Quantity, @NewOnHand, N'StockTransfer', @TransferId);
+
+        UPDATE dbo.StockTransfers
+        SET [Status] = N'Completed', CompletedAt = SYSUTCDATETIME()
+        WHERE TransferId = @TransferId;
+    COMMIT TRAN;
+
+    SELECT TransferId, TransferNo, [Status], CompletedAt
+    FROM dbo.StockTransfers WHERE TransferId = @TransferId;
 END;
 GO
 
@@ -869,10 +998,10 @@ INSERT dbo.Tenants (Name) VALUES (N'Shop Hoa Sen');       SET @T2 = SCOPE_IDENTI
 INSERT dbo.Tenants (Name) VALUES (N'Tenant load test');   SET @T3 = SCOPE_IDENTITY();
 
 INSERT dbo.Users (TenantId, FullName, Email, Phone, PasswordHash, [Role]) VALUES
- (@T1, N'Nguyễn Minh Anh', N'owner@minhanh.vn',   N'0901000001', N'$2a$11$DEMO.HASH.THAY.BANG.BCRYPT.TU.API', N'Owner'),
- (@T1, N'Trần Quốc Bảo',   N'kho@minhanh.vn',     N'0901000002', N'$2a$11$DEMO.HASH.THAY.BANG.BCRYPT.TU.API', N'Staff'),
- (@T1, N'Lê Thu Hà',       N'thungan@minhanh.vn', N'0901000003', N'$2a$11$DEMO.HASH.THAY.BANG.BCRYPT.TU.API', N'Cashier'),
- (@T2, N'Phạm Hoa Sen',    N'owner@hoasen.vn',    N'0902000001', N'$2a$11$DEMO.HASH.THAY.BANG.BCRYPT.TU.API', N'Owner');
+ (@T1, N'Nguyễn Minh Anh', N'owner@minhanh.vn',   N'0901000001', N'$2a$11$ikZrYISUEO0Fo82OF1wb5u6HOH4KN9exPkc36b.cgU2N6.g.V35Y2', N'Owner'),
+ (@T1, N'Trần Quốc Bảo',   N'kho@minhanh.vn',     N'0901000002', N'$2a$11$ikZrYISUEO0Fo82OF1wb5u6HOH4KN9exPkc36b.cgU2N6.g.V35Y2', N'Staff'),
+ (@T1, N'Lê Thu Hà',       N'thungan@minhanh.vn', N'0901000003', N'$2a$11$ikZrYISUEO0Fo82OF1wb5u6HOH4KN9exPkc36b.cgU2N6.g.V35Y2', N'Cashier'),
+ (@T2, N'Phạm Hoa Sen',    N'owner@hoasen.vn',    N'0902000001', N'$2a$11$ikZrYISUEO0Fo82OF1wb5u6HOH4KN9exPkc36b.cgU2N6.g.V35Y2', N'Owner');
 
 -- Tenant 1
 EXEC sys.sp_set_session_context @key = N'TenantId', @value = @T1;
@@ -978,27 +1107,26 @@ EXEC sys.sp_set_session_context N'TenantId', @T1;
 SELECT SkuCode, CostPrice AS GiaVonHienTai FROM dbo.SKUs WHERE SkuCode = N'AO-THUN-DEN-M';
 GO
 
--- T4. Kiểm tra Chống bán âm kho (Fast Checkout)
--- T4. Kiểm tra Chống bán âm kho (Fast Checkout)
+-- T4. Kiểm tra Chống bán âm kho (Fast Checkout) trong Transaction hoàn tác để giữ nguyên tồn kho FLASH-001 = 1 cho Demo
 DECLARE @T1 int = (SELECT TOP 1 TenantId FROM dbo.Tenants WHERE Name = N'Cửa hàng Minh Anh');
 EXEC sys.sp_set_session_context N'TenantId', @T1;
 DECLARE @Br1 int = (SELECT TOP 1 BranchId FROM dbo.Branches WHERE Name = N'Chi nhánh Quận 1');
 DECLARE @Cart dbo.CartItemType, @O bigint;
 INSERT @Cart (SKUId, Quantity) SELECT SKUId, 1 FROM dbo.SKUs WHERE SkuCode = N'FLASH-001';
 
--- Khách 1 mua thành công
-EXEC dbo.usp_FastCheckout @BranchId = @Br1, @PaymentMethod = N'Cash', @Items = @Cart, @OrderId = @O OUTPUT;
-PRINT N'T4: Khách 1 mua thành công.';
-
--- Khách 2 mua sẽ bị chặn (Hết tồn kho)
-BEGIN TRY
+BEGIN TRAN;
+    -- Khách 1 mua thành công
     EXEC dbo.usp_FastCheckout @BranchId = @Br1, @PaymentMethod = N'Cash', @Items = @Cart, @OrderId = @O OUTPUT;
-    PRINT N'LỖI: Khách 2 không được phép mua';
-END TRY
-BEGIN CATCH
-    -- THÊM DÒNG NÀY ĐỂ ĐÓNG TRANSACTION NGAY KHI BẮT ĐƯỢC LỖI:
-    IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+    PRINT N'T4: Khách 1 mua thành công.';
 
-    PRINT N'T4 OK, Khách 2 bị chặn thành công: ' + ERROR_MESSAGE();
-END CATCH;
+    -- Khách 2 mua sẽ bị chặn (Hết tồn kho)
+    BEGIN TRY
+        EXEC dbo.usp_FastCheckout @BranchId = @Br1, @PaymentMethod = N'Cash', @Items = @Cart, @OrderId = @O OUTPUT;
+        PRINT N'LỖI: Khách 2 không được phép mua';
+        IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
+    END TRY
+    BEGIN CATCH
+        IF XACT_STATE() <> 0 ROLLBACK TRANSACTION;
+        PRINT N'T4 OK, Khách 2 bị chặn thành công: ' + ERROR_MESSAGE();
+    END CATCH;
 GO
